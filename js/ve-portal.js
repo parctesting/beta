@@ -100,6 +100,7 @@
     if (d.trouble) c.push(troubleChip(d));
     if (d.vec && d.vec !== 'ARRL') c.push('<span class="vp-su-chip">' + esc(d.vec === 'Other' ? (d.vecOther || 'Other VEC') : d.vec) + '</span>');
     if (d.handiham) c.push('<span class="vp-su-chip vp-su-chip--handi">HandiHam' + (d.handi ? ' · ' + esc(d.handi) : '') + '</span>');
+    if (d.audio2) c.push('<span class="vp-su-chip vp-su-chip--handi" title="2nd device for audio">2nd Dev Audio</span>');
     if (d.astatus && d.astatus !== 'Scheduled') c.push('<span class="vp-su-chip vp-su-chip--st">' + esc(d.astatus) + '</span>');
     if (d.notes) c.push('<span class="vp-su-chip vp-su-chip--note" title="' + esc(d.notes) + '">⚠ Note</span>');
     return c.join(' ');
@@ -559,6 +560,10 @@
       return { room: id, on: on, task: task, ready: ready, readyBy: ready ? x.readyBy : '' };
     });
   }
+  function demoClearReady(db, date, slot, room) {
+    var x = (db.rooms || {})[date + '|' + slot + '|' + room];
+    if (x && x.ready) { x.ready = false; x.readyBy = ''; x.readyAt = ''; }
+  }
   function demoWhere(db, b) {
     var best = null;
     var put = function (room, at, by) { if (!best || new Date(at) >= new Date(best.at)) best = { room: room, at: at, by: by }; };
@@ -696,7 +701,8 @@
       demoSave(db); return { ok: true, rooms: demoRooms(db, d.date, d.slot) };
     }
     if (action === 'rooms.ready') {
-      if (me.role !== 'Overlord') {
+      if (!d.ready && rank(me.role) < 2) throw new Error('Only an Admin or Overlord turns READY off. It goes off by itself when an applicant goes into the room.');
+      if (d.ready && me.role !== 'Overlord') {
         var sv0 = db.sessionVes.filter(function (x) { return x.date === d.date && x.slot === d.slot && x.call === me.call; })[0];
         var mine0 = sv0 && /^RM\d{1,2}$/.test(sv0.room || '') ? 'R' + sv0.room.slice(2) : '';
         if (mine0 !== d.room) throw new Error('Check in to ' + d.room.replace('R', 'RM') + ' first: READY is for the room you are assigned to.');
@@ -712,11 +718,15 @@
       demoNeed('Overlord');
       if (!d.bookingId) throw new Error('Load an applicant first.');
       (db.roomlog = db.roomlog || []).push({ at: new Date().toISOString(), bookingId: d.bookingId, room: d.room || '', by: me.call });
+      demoClearReady(db, d.date, d.slot, d.room);
       if (d.room) { db.rooms = db.rooms || {}; var k0 = d.date + '|' + d.slot + '|' + d.room, cur0 = demoRooms(db, d.date, d.slot).filter(function (x) { return x.room === d.room; })[0]; if (!cur0.on) db.rooms[k0] = { on: true, task: cur0.task }; }
       demoSave(db); return { ok: true };
     }
     if (action === 'exam.assign') {
-      if (d.bookingId && (!d.call || d.call === me.call) && /^RM\d{1,2}$/.test(d.room || '')) (db.roomlog = db.roomlog || []).push({ at: new Date().toISOString(), bookingId: d.bookingId, room: 'R' + d.room.slice(2), by: me.call });
+      if (d.bookingId && (!d.call || d.call === me.call) && /^RM\d{1,2}$/.test(d.room || '')) {
+        (db.roomlog = db.roomlog || []).push({ at: new Date().toISOString(), bookingId: d.bookingId, room: 'R' + d.room.slice(2), by: me.call });
+        demoClearReady(db, d.date, d.slot, 'R' + d.room.slice(2));
+      }
       var who = d.call && d.call !== me.call ? (demoNeed('Team Lead'), d.call) : me.call;
       var cr = db.crew.filter(function (x) { return x.key === d.key && x.call === who; })[0];
       if (!cr) { cr = { key: d.key, bookingId: d.bookingId || '', applicant: d.applicant || '', date: d.date, call: who, events: [], loads: [] }; db.crew.push(cr); }
@@ -877,6 +887,7 @@
       d._changed = Object.keys(Object.assign({}, before, sdata)).filter(function (k) { return String(before[k] || '') !== String(sdata[k] || ''); }).join(', ') || 'no changes';
       sb.setup = (sb.setup || []).concat([{ data: sdata, by: me.call, byName: me.name, at: new Date().toISOString() }]);
       if (sdata.sq) { sb.sq = sdata.sq; sb.sqBy = me.call + ' (' + me.role + ')'; }
+      if (sdata.aroom && sdata.aphase !== 'Departed') demoClearReady(db, sb.date, sb.session, sdata.aroom);
       demoSave(db); return { ok: true };
     }
     if (action === 'sq.set') {
@@ -1266,6 +1277,7 @@
     tickLive();
     tickTMinus();
     tkTick();
+    saTick();
     if (boardHasRunning && !$('panel-board').hidden) renderBoard();
   }
 
@@ -2175,6 +2187,8 @@
     d.vec = $('vp-su-vec').value;
     if (d.vec === 'Other' && $('vp-su-vecother').value.trim()) d.vecOther = $('vp-su-vecother').value.trim();
     if ($('vp-su-handiham').checked) { d.handiham = '1'; if ($('vp-su-handi').value) d.handi = $('vp-su-handi').value; }
+    if ($('vp-su-audio2') && $('vp-su-audio2').checked) d.audio2 = '1';
+    if ($('vp-su-device')) d.device = $('vp-su-device').value || '2nd DEVICE';
     d.astatus = $('vp-su-astatus').value;
     if ($('vp-su-trouble') && $('vp-su-trouble').value) { d.trouble = $('vp-su-trouble').value; if ($('vp-su-troublenote').value.trim()) d.troubleNote = $('vp-su-troublenote').value.trim(); }
     if ($('vp-su-aroom').value) d.aroom = $('vp-su-aroom').value;
@@ -2182,8 +2196,25 @@
     if ($('vp-su-notes').value.trim()) d.notes = $('vp-su-notes').value.trim();
     return d;
   }
+  /** Accommodation in words: "2nd Dev for Audio", "HandiHam Deaf", or both. */
+  function accomText(d) {
+    return [d.audio2 ? '2nd Dev for Audio' : '', d.handiham ? 'HandiHam' + (d.handi ? ' ' + d.handi : '') : ''].filter(Boolean).join(' ');
+  }
+  /*
+   * Zoom Labeler (owner, 2026-12-11), from this pane as it is now:
+   *   1: Full name COMP Setup Status Issues Accommodation
+   *   2: Full name 2nd Device (*Setup Status* exams Issues Accommodation
+   */
+  function zoomLabels() {
+    var b = suOpen; if (!b || !$('vp-zl-1')) return;
+    var d = suData(), name = suName(d) || b.name, code = d.code || 'F', acc = accomText(d), iss = d.trouble || '';
+    var join = function (a) { return a.filter(Boolean).join(' ').replace(/\s+/g, ' ').trim(); };
+    $('vp-zl-1').value = join([name, 'COMP', code, iss, acc]);
+    $('vp-zl-2').value = join([name, d.device || '2nd DEVICE', '(*' + code + '*', (b.exams || []).join(' '), iss, acc]);
+  }
   function suHeader() {
     var b = suOpen; if (!b) return;
+    zoomLabels();
     var now = suName(suData()) || b.name;
     $('vp-su-name').textContent = now;
     $('vp-su-was-name').innerHTML = suWasHtml(suTrail(b, 'name'), now);
@@ -2213,6 +2244,7 @@
     qsa('input[name="vp-su-code"]').forEach(function (r) { r.checked = r.value === d.code; });
     $('vp-su-vec').value = d.vec; $('vp-su-vecother').value = d.vecOther || ''; $('vp-su-vecother').hidden = d.vec !== 'Other';
     $('vp-su-handiham').checked = !!d.handiham; $('vp-su-handi').value = d.handi || ''; $('vp-su-handi').disabled = !d.handiham;
+    if ($('vp-su-audio2')) { $('vp-su-audio2').checked = !!d.audio2; $('vp-su-device').value = d.device || '2nd DEVICE'; }
     $('vp-su-astatus').value = d.astatus || 'Scheduled';
     if ($('vp-su-trouble')) { $('vp-su-trouble').value = d.trouble || ''; $('vp-su-troublenote').value = d.troubleNote || ''; $('vp-su-troublenote').disabled = !d.trouble; }
     $('vp-su-aroom').value = d.aroom || ''; $('vp-su-aphase').value = d.aphase || '';
@@ -2254,7 +2286,7 @@
   //   Observation (green): room flashes; at 1 min the line flashes 4 s, at 2 min 5 s;
   //     from 3 min it keeps flashing (no sound before 5 min); at 5 min a 5 s alarm and rapid
   //     flashing; at 10 min a loud alarm that repeats until acknowledged (each
-  //     Acknowledge pauses it 1 minute) and it flashes red, yellow, orange, yellow.
+  //     Acknowledge pauses it 5 minutes) and it flashes red, yellow, orange, yellow.
   // Only in the Main Room layout: Team Leads and above hear the alarms; the 10-minute
   // Observation alarm and its banner reach everyone in that layout. An Overlord's alarms
   // last 1 second, and their Silence All leaves only the flashing.
@@ -2339,13 +2371,22 @@
    *     repeats until acknowledged, with the banner on every tab.
    * fire names the step (each sounds once), sound and secs say what it plays.
    */
+  /*
+   * Alarm steps (owner, 2026-12-11, 11:36 AM). level is the loudness, 0 to 1.
+   *   WR, from the exam time: at the time a 1 s low buzz (0.25); 10 and 15 min late a 1 s
+   *     two-tone (0.25); then every 5 min a two-tone at 0.5, 2 s at 20 min and 1 s longer
+   *     each time (25 min 3 s, 30 min 4 s …).
+   *   Observation, from when it was SET: 10 min a 1 s low buzz (0.25); the siren (0.9) that
+   *     repeats until acknowledged, with the banner on every tab: at 15 min for the Zoom
+   *     operator, at 20 min for everyone else (owner, 2026-12-11, 11:58 AM).
+   */
   function tkState(r, now) {
     var t = (now - r.since) / 1000, g = 'vp-tk__row tk-' + r.g;
     if (r.g === 'obs') {
-      if (t >= 900) return { cls: g + ' tk-obs-crit', crit: true };
-      if (t >= 600) return { cls: g + ' tk-obs-rapid', fire: 'obs10', sound: 'alarm', secs: 1, due: r.since + 600000, label: 'Observation 10 min' };
-      if (t >= 300) return { cls: g + ' tk-obs-rapid', fire: 'obs5', sound: 'alarm', secs: 1, due: r.since + 300000, label: 'Observation 5 min' };
-      // Nothing sounds in the first 5 minutes; from 3 min the line just keeps flashing.
+      // The siren: at 15 min for the Zoom operator (function ZOOM), at 20 min for everyone else.
+      if (t >= tkSirenAt()) return { cls: g + ' tk-obs-crit', crit: true };
+      if (t >= 600) return { cls: g + ' tk-obs-rapid', fire: 'obs10', sound: 'buzz', secs: 1, level: 0.25, due: r.since + 600000, label: 'Observation 10 min' };
+      if (t >= 300) return { cls: g + ' tk-obs-rapid' };   // rapid flashing, no sound
       if (t >= 180) return { cls: g + ' tk-obs-flash' };
       if ((t >= 60 && t < 64) || (t >= 120 && t < 125)) return { cls: g + ' tk-obs-flash' };
       return { cls: g };
@@ -2354,16 +2395,18 @@
       var start = new Date(r.b.start).getTime(), late = (now - start) / 60000;
       if (late >= 20) {
         var n = Math.floor(late / 5) * 5;           // 20, 25, 30 …
-        return { cls: g + ' tk-wr-late', fire: 'wr' + n, sound: 'alarm', secs: 3 + (n - 20) / 5, due: start + n * 60000, label: 'Waiting room ' + n + ' min late' };
+        return { cls: g + ' tk-wr-late', fire: 'wr' + n, sound: 'alarm', secs: 2 + (n - 20) / 5, level: 0.5, due: start + n * 60000, label: 'Waiting room ' + n + ' min late' };
       }
-      if (late >= 15) return { cls: g + ' tk-wr-late', fire: 'wr15', sound: 'alarm', secs: 2, due: start + 900000, label: 'Waiting room 15 min late' };
-      if (late >= 10) return { cls: g + ' tk-wr-late', fire: 'wr10', sound: 'alarm', secs: 2, due: start + 600000, label: 'Waiting room 10 min late' };
-      if (late >= 0) return { cls: g + ' tk-wr-due', fire: 'wr0', sound: 'buzz', secs: 1, due: start, label: 'Waiting room exam time' };
+      if (late >= 15) return { cls: g + ' tk-wr-late', fire: 'wr15', sound: 'alarm', secs: 1, level: 0.25, due: start + 900000, label: 'Waiting room 15 min late' };
+      if (late >= 10) return { cls: g + ' tk-wr-late', fire: 'wr10', sound: 'alarm', secs: 1, level: 0.25, due: start + 600000, label: 'Waiting room 10 min late' };
+      if (late >= 0) return { cls: g + ' tk-wr-due', fire: 'wr0', sound: 'buzz', secs: 1, level: 0.25, due: start, label: 'Waiting room exam time' };
       if (late >= -5) return { cls: g + ' tk-wr-soon' };
     }
     return { cls: g };
   }
-  function tkAcked(r, now) { return ws.tkAck[r.key] && now - ws.tkAck[r.key] < 60000; }
+  function tkSirenAt() { return saZoom() ? 900 : 1200; }
+  var TK_PAUSE = 300000;   // Acknowledge pauses the siren 5 minutes
+  function tkAcked(r, now) { return ws.tkAck[r.key] && now - ws.tkAck[r.key] < TK_PAUSE; }
   var tkNextLoud = 0;
   function tkTick() {
     if (!tkOn() || !tkRows || !tkRows.length) { tkBanner([]); tkHush(); if (HAS_TRACK) $('vp-track').classList.remove('tk-pane-flash'); return; }
@@ -2379,7 +2422,7 @@
           // Acknowledge shows on a line from its alarm until someone at this computer acknowledges it.
           var ack = row.querySelector('[data-tk-ack]'), paused = st.crit && tkAcked(r, now);
           ack.hidden = !(st.crit || ws.tkPend[r.b.id]);
-          ack.textContent = paused ? 'Paused ' + Math.ceil((60000 - (now - ws.tkAck[r.key])) / 1000) + 's' : 'Acknowledge';
+          ack.textContent = paused ? 'Paused ' + fmtDur((TK_PAUSE - (now - ws.tkAck[r.key])) / 1000) : 'Acknowledge';
           ack.disabled = !!paused;
           ack.classList.toggle('is-due', !ack.hidden && !paused);
         }
@@ -2391,18 +2434,23 @@
         if (!ws.tkFired[k]) {
           ws.tkFired[k] = Date.now(); saveWs();
           // Sound only an alarm that just came due, not one long past when the page was opened.
-          if (now - st.due < 60000) { tkSound(st.sound, r.b.id, st.secs); ws.tkPend[r.b.id] = st.label; saveWs(); }
+          if (now - st.due < 60000) { tkSound(st.sound, r.b.id, st.secs, st.level); ws.tkPend[r.b.id] = st.label; saveWs(); }
           logEvent('tracker', st.label + ' alarm (' + (tkOverlord() ? 1 : st.secs) + ' s)', tkWho(r));
         }
       }
       if (st.crit && !ws.tkFired[r.key + '|obs15']) {
         ws.tkFired[r.key + '|obs15'] = Date.now(); saveWs();
-        logEvent('tracker', 'Observation 15 min siren', tkWho(r));
+        logEvent('tracker', 'Observation ' + tkSirenAt() / 60 + ' min siren', tkWho(r));
       }
     });
     $('vp-track').classList.toggle('tk-pane-flash', paneFlash && shown);
-    // The 15-minute siren repeats until every one is acknowledged. Everyone in the layout hears this one.
-    if (crits.length && Date.now() >= tkNextLoud) { tkSound('siren', crits[0].b.id); tkNextLoud = Date.now() + (tkOverlord() ? 4000 : 2600); }
+    // The siren repeats until every one is acknowledged. Everyone in the layout hears this one.
+    // The siren repeats every 2.6 s until acknowledged; for an Overlord it sounds once.
+    if (crits.length && Date.now() >= tkNextLoud) {
+      var once = tkOverlord(), k15 = crits[0].key + '|siren1';
+      if (!once || !ws.tkFired[k15]) { tkSound('siren', crits[0].b.id); if (once) { ws.tkFired[k15] = Date.now(); saveWs(); } }
+      tkNextLoud = Date.now() + 2600;
+    }
     if (!crits.length && tkPlaying.loud) tkHush();
     tkBanner(crits);
   }
@@ -2422,12 +2470,12 @@
   }
   function tkAck(key) {
     var r = tkRows.filter(function (x) { return x.key === key; })[0]; if (!r) return;
-    var crit = tkState(r, nowMs()).crit, what = crit ? 'Observation 15 min' : (ws.tkPend[r.b.id] || '');
+    var crit = tkState(r, nowMs()).crit, what = crit ? 'Observation ' + tkSirenAt() / 60 + ' min' : (ws.tkPend[r.b.id] || '');
     if (crit) { ws.tkAck[key] = nowMs(); tkNextLoud = 0; }
     delete ws.tkPend[r.b.id]; saveWs();
     // Stop the sound now instead of letting it run out.
     [r.b.id].concat(crit ? ['loud'] : []).forEach(function (k) { var o = tkPlaying[k]; if (o) { try { o.stop(); } catch (e) {} delete tkPlaying[k]; } });
-    logEvent('tracker', 'Acknowledged ' + what + ' alarm' + (crit ? ' (paused 1 min)' : ''), tkWho(r));
+    logEvent('tracker', 'Acknowledged ' + what + ' alarm' + (crit ? ' (paused 5 min)' : ''), tkWho(r));
     tkTick();
   }
   document.addEventListener('click', function (e) {
@@ -2450,26 +2498,35 @@
   function tkHush() {
     Object.keys(tkPlaying).forEach(function (id) { try { tkPlaying[id].stop(); } catch (e) {} delete tkPlaying[id]; });
   }
-  /** kind: buzz (low), alarm (two tones), siren (loud sweep). secs: how long. */
-  function tkSound(kind, id, secs) {
+  /**
+   * kind: buzz (low), alarm (two tones), siren (rising sweep). secs: how long. level: 0 to 1.
+   * Team Lead and up hear every tracker alarm; everyone else in the Main Room layout hears
+   * only the siren, at the lowest level. Sound Off mutes all but the siren, which drops to
+   * the lowest level; an Overlord's Silence All mutes the siren too. An Overlord's alarms last 1 s.
+   */
+  var TK_LOWEST = 0.05;
+  function tkSound(kind, id, secs, level) {
     if (!tkOn()) return;
-    // Sound Off mutes everything but the 15-minute Observation siren: only Acknowledge pauses that.
-    // An Overlord's Silence All mutes everything, so only the flashing is left.
-    if (settings.tkMute && (kind !== 'siren' || tkOverlord())) return;
+    var low = false;
+    if (kind === 'siren') {
+      if (settings.tkMute && tkOverlord()) return;
+      low = settings.tkMute || (!tkLead() && !saZoom());   // the Zoom operator hears it at full level
+    } else if (settings.tkMute || !tkLead()) return;
     if (!tkAudio || tkAudio.state !== 'running') { $('vp-tk-unlock').hidden = false; $('vp-tk-unlock2').hidden = false; return; }
     var a = tkAudio, t0 = a.currentTime, g = a.createGain(), o = a.createOscillator();
     secs = kind === 'siren' ? 2.4 : (secs || 1);
-    if (tkOverlord()) secs = 1;   // an Overlord only needs a 1-second alarm
+    if (tkOverlord()) secs = 1;
+    level = low ? TK_LOWEST : kind === 'siren' ? 0.9 : (level || 0.25);
     g.gain.value = 0.0001; g.connect(a.destination); o.connect(g);
     if (kind === 'buzz') {                       // low buzz
-      o.type = 'square'; o.frequency.value = 160; g.gain.setValueAtTime(0.25, t0);
-    } else if (kind === 'siren') {               // loud: harsh siren sweep
+      o.type = 'square'; o.frequency.value = 160; g.gain.setValueAtTime(level, t0);
+    } else if (kind === 'siren') {               // rising siren sweep
       o.type = 'sawtooth';
       for (var j = 0; j < 4; j++) { o.frequency.setValueAtTime(600, t0 + j * 0.6); o.frequency.linearRampToValueAtTime(1400, t0 + j * 0.6 + 0.55); }
-      g.gain.setValueAtTime(0.9, t0);
-    } else {                                     // alarm: two tones, back and forth
+      g.gain.setValueAtTime(level, t0);
+    } else {                                     // two-tone alarm
       o.type = 'triangle';
-      for (var i = 0; i < Math.ceil(secs * 4); i++) { o.frequency.setValueAtTime(i % 2 ? 660 : 990, t0 + i * 0.25); g.gain.setValueAtTime(i % 2 ? 0.35 : 0.5, t0 + i * 0.25); }
+      for (var i = 0; i < Math.ceil(secs * 4); i++) { o.frequency.setValueAtTime(i % 2 ? 660 : 990, t0 + i * 0.25); g.gain.setValueAtTime(i % 2 ? level * 0.7 : level, t0 + i * 0.25); }
     }
     g.gain.setValueAtTime(0.0001, t0 + secs);
     o.start(t0); o.stop(t0 + secs + 0.05);
@@ -2479,7 +2536,7 @@
   function tkSoundLabel() {
     setToggle($('vp-tk-sound'), !settings.tkMute);
     $('vp-tk-sound').textContent = settings.tkMute ? (tkOverlord() ? 'All Silenced' : 'Sound Off') : (tkOverlord() ? 'Silence All' : 'Sound On');
-    $('vp-tk-sound').title = tkOverlord() ? 'Silence every alarm; only the flashing is left' : 'Mute the alarms except the 15-minute Observation siren';
+    $('vp-tk-sound').title = tkOverlord() ? 'Silence every alarm; only the flashing is left' : 'Mute the alarms; the Observation siren drops to its lowest level';
   }
   if (HAS_TRACK) {
   tkSoundLabel();
@@ -2487,7 +2544,7 @@
     settings.tkMute = !settings.tkMute; saveSettings(['tkMute']);
     tkSoundLabel();
     if (settings.tkMute) tkHush();
-    else { tkUnlock(); tkSound('buzz', null, 1); }   // a sample, so they know it works
+    else { tkUnlock(); tkSound('buzz', null, 1, 0.25); }   // a sample, so they know it works
   });
   $('vp-tk-list').addEventListener('click', function (e) {
     if (e.target.closest('[data-tk-ack]')) return;
@@ -2542,6 +2599,7 @@
           '<span class="vp-room__id">' + esc(label) + '</span>' +
           (people.length ? '<span class="vp-room__who">' + esc(names.join(', ')) + '</span>' : '') +
         '</button>' +
+        (roomReady(r, people) && rank(me.role) >= 2 ? '<button type="button" class="vp-room__more vp-room__unready" data-room-unready="' + r.room + '" title="Turn READY off for ' + r.room + '" aria-label="Turn READY off for ' + r.room + '">✕</button>' : '') +
         (lead ? '<button type="button" class="vp-room__more" data-room-menu="' + r.room + '" aria-label="' + r.room + ' task" aria-haspopup="menu">▾</button>' : '') +
         '</div>';
     }).join('');
@@ -2561,13 +2619,15 @@
     var can = !!(r && checkedIn() && r.on && READY_TASKS.indexOf(r.task) >= 0 && !(occ[mine] || []).length);
     btn.textContent = ready ? 'READY ' + mine + ' ✓' : 'READY ' + (mine || '');
     setToggle(btn, ready);
-    btn.disabled = !ready && !can;
+    btn.disabled = !can;
     btn.classList.toggle('is-ready', ready);
-    btn.title = ready ? mine + ' is READY for an applicant. Press to turn READY off.'
+    btn.title = ready ? mine + ' is READY (' + (r.readyBy || '') + '). Press again to mark it READY again; an Admin or Overlord turns it off.'
       : !checkedIn() ? 'Check in to your room first.'
       : !r || !r.on || READY_TASKS.indexOf(r.task) < 0 ? mine + ' must be set to Testing or Tech Support (by an Overlord) before it can be READY.'
       : (occ[mine] || []).length ? mine + ' has an applicant in it.' : 'Mark ' + mine + ' READY for an applicant.';
+    // The option's value stays the room (R3); only its text gains " · READY".
     qsa('#vp-su-aroom option').forEach(function (o) {
+      if (!o.hasAttribute('value')) o.setAttribute('value', o.textContent.replace(/ · READY$/, ''));
       var rr = rooms.filter(function (x) { return x.room === o.value; })[0];
       o.textContent = o.value ? o.value + (rr && roomReady(rr, occ[o.value]) ? ' · READY' : '') : 'Select';
     });
@@ -2580,10 +2640,8 @@
       say($('vp-checkin-status'), ready ? '✓ ' + room + ' is READY' : room + ' READY off', ready ? 'ok' : '');
     }).catch(function (err) { r.ready = before; renderRooms(); say($('vp-checkin-status'), err.message, 'error'); });
   }
-  if ($('vp-ready')) $('vp-ready').addEventListener('click', function () {
-    var mine = 'R' + el.myRoom.value.slice(2), r = rooms.filter(function (x) { return x.room === mine; })[0];
-    setReady(mine, !(r && roomReady(r, roomOccupants()[mine])));
-  });
+  // Every press marks READY (again); the latest press is the one kept.
+  if ($('vp-ready')) $('vp-ready').addEventListener('click', function () { setReady('R' + el.myRoom.value.slice(2), true); });
   function roomSet(room, change) {
     var r = rooms.filter(function (x) { return x.room === room; })[0]; if (!r) return;
     var before = Object.assign({}, r);
@@ -2593,6 +2651,8 @@
     }).catch(function (err) { Object.assign(r, before); renderRooms(); say($('vp-checkin-status'), err.message, 'error'); });
   }
   if ($('vp-rooms')) $('vp-rooms').addEventListener('click', function (e) {
+    var un = e.target.closest('[data-room-unready]');
+    if (un) { setReady(un.getAttribute('data-room-unready'), false); return; }
     var menuBtn = e.target.closest('[data-room-menu]');
     if (menuBtn) { roomMenu(menuBtn); return; }
     var b = e.target.closest('[data-room]'); if (!b || me.role !== 'Overlord') return;
@@ -2614,7 +2674,7 @@
     m.innerHTML = '<p class="vp-rooms-menu__h">' + room + '</p>' +
       opt('', 'No task', r.task !== 'Observation' || admin) + opt('Observation', 'Observation', admin) + opt('Setup', 'Setup', true) +
       opt('Tech Support', 'Tech Support', true) + opt('Testing', 'Testing', true) +
-      (r.ready ? '<button type="button" role="menuitem" data-room-unready>Turn off READY</button>' : '') +
+      (r.ready ? '<button type="button" role="menuitem" data-room-menu-unready>Turn off READY</button>' : '') +
       people.map(function (b) {
         var s = suLatest(b), nm = (s && suName(s.data)) || b.name;
         return '<button type="button" role="menuitem" data-room-out="' + esc(b.id) + '">Take ' + esc(nm) + ' out of ' + room + '</button>';
@@ -2634,7 +2694,7 @@
       roomSet(room, room === 'WR' ? { task: task } : { task: task, on: !!task });   // No task = off
       m.hidden = true; return;
     }
-    if (e.target.closest('[data-room-unready]')) { setReady(room, false); m.hidden = true; return; }
+    if (e.target.closest('[data-room-menu-unready]')) { setReady(room, false); m.hidden = true; return; }
     var o = e.target.closest('[data-room-out]');
     if (o) {
       var b = bookings.filter(function (x) { return x.id === o.getAttribute('data-room-out'); })[0]; m.hidden = true; if (!b) return;
@@ -2654,6 +2714,129 @@
    * no booking and takes the Session in My Session. The Apps Script decides the same way.
    */
   function resultSlot() { return ws.scheduled ? sessionFor(new Date(ws.scheduled)) : el.slot.value; }
+
+  /* ================================================ Session Alarm */
+  // Session Alarm (owner, 2026-12-11; join bell at 30 min, 11:36 AM), per computer: 45 minutes before an exam session
+  // starts, a loud alarm and the spoken announcement "PARC Exam Session starting soon",
+  // repeating until silenced (at most 2 minutes); at the session join time, 30 minutes
+  // before the start, a bell. The start is the first booked exam in the session, as on
+  // the scheduler. A VE whose function includes ZOOM always has it on and cannot silence it.
+  var SA_WARN = 45, SA_JOIN = 30, saActive = null, saNext = 0, SA_LOW = 0.05;
+  var HAS_SA = !!$('vp-sa-toggle');   // the page in service before 2026-12-11 has no Session Alarm
+  function saZoom() { return funcList(myExamFunc()).indexOf('ZOOM') >= 0 || funcList(myPick ? myPick.get() : '').indexOf('ZOOM') >= 0; }
+  function saOn() { return !!(HAS_SA && me && (settings.saOn || saZoom())); }
+  function saRender() {
+    var on = saOn(), z = saZoom(), b = $('vp-sa-toggle');
+    if (!b) return;
+    b.textContent = on ? 'Session Alarm On' : 'Session Alarm Off';
+    setToggle(b, on); b.classList.toggle('is-on', on);
+    b.disabled = z;
+    b.title = z ? 'ZOOM: the Session Alarm stays on' : 'Loud alarm ' + SA_WARN + ' minutes before an exam session starts, and a bell at the join time';
+    var s = $('vp-sa-silence');
+    s.disabled = !saActive || (z && saActive.low);
+    s.title = !saActive ? 'No alarm is sounding' : z ? 'ZOOM: turns the alarm down to its lowest level (it keeps sounding)' : 'Stop the alarm that is sounding';
+  }
+  /** Today's sessions that have exams booked: session code -> first exam time. */
+  function saSessions() {
+    var today = centralDate(new Date(nowMs())), out = {};
+    bookings.forEach(function (b) {
+      if (b.date !== today || /Rescheduled|Cancel/i.test(b.status || '')) return;
+      var t = new Date(b.start).getTime();
+      if (!out[b.session] || t < out[b.session]) out[b.session] = t;
+    });
+    return out;
+  }
+  function saTick() {
+    if (!me || !HAS_SA) return;
+    saRender();
+    if (!saOn()) { if (saActive) saStop(); return; }
+    var now = nowMs(), ss = saSessions();
+    Object.keys(ss).forEach(function (slot) {
+      var start = ss[slot];
+      [['warn', start - SA_WARN * 60000], ['join', start - SA_JOIN * 60000]].forEach(function (step) {
+        var key = centralDate(new Date(start)) + '|' + slot + '|' + step[0];
+        ws.saFired = ws.saFired || {};
+        if (ws.saFired[key] || now < step[1]) return;
+        ws.saFired[key] = Date.now(); saveWs();
+        if (now - step[1] > 120000) return;            // long past when the page was opened: stay quiet
+        saStart(step[0], slot, start);
+      });
+    });
+    if (saActive) {
+      if (Date.now() > saActive.until) saStop();
+      else if (saActive.kind === 'warn' && Date.now() >= saNext) { saPlay('warn'); saNext = Date.now() + 9000; }
+    }
+  }
+  function saStart(kind, slot, start) {
+    saActive = { kind: kind, slot: slot, start: start, until: Date.now() + (kind === 'warn' ? 120000 : 15000) };
+    saNext = 0;
+    var box = $('vp-sa-alert');
+    box.innerHTML = '<p><strong>' + (kind === 'warn' ? 'PARC Exam Session starting soon' : 'Time to join') + ':</strong> ' + esc(sessionLabel(slot)) +
+      ' starts at ' + esc(centralClock(new Date(start).toISOString())) + ' CT' + (kind === 'join' ? ' (join now)' : ' (join at ' + esc(centralClock(new Date(start - SA_JOIN * 60000).toISOString())) + ' CT)') +
+      ' <button type="button" class="btn" data-sa-silence>' + (saZoom() ? 'Lower Alarm' : 'Silence Alarms') + '</button></p>';
+    box.hidden = false;
+    logEvent('alarm', kind === 'warn' ? 'Session Alarm: starting soon' : 'Session Alarm: join bell', sessionLabel(slot) + ' · ' + centralClock(new Date(start).toISOString()));
+    if (kind === 'join') saPlay('join');
+    saRender();
+  }
+  function saStop() {
+    saActive = null; if ($('vp-sa-alert')) $('vp-sa-alert').hidden = true; tkHush();
+    try { window.speechSynthesis && window.speechSynthesis.cancel(); } catch (e) {}
+    saRender();
+  }
+  /** warn: loud two-tone alarm, then the spoken announcement. join: a bell, three strikes. test: one strike. */
+  function saPlay(kind) {
+    if (!tkAudio || tkAudio.state !== 'running') { $('vp-tk-unlock2').hidden = false; return; }
+    var a = tkAudio, t0 = a.currentTime, low = !!(saActive && saActive.low);
+    if (kind === 'warn') {
+      var g = a.createGain(), o = a.createOscillator(), lv = low ? SA_LOW : 0.6;
+      o.type = 'square'; g.gain.value = 0.0001; o.connect(g); g.connect(a.destination);
+      for (var i = 0; i < 12; i++) { o.frequency.setValueAtTime(i % 2 ? 700 : 1050, t0 + i * 0.25); g.gain.setValueAtTime(lv, t0 + i * 0.25); }
+      g.gain.setValueAtTime(0.0001, t0 + 3);
+      o.start(t0); o.stop(t0 + 3.05);
+      tkPlaying['session'] = o;
+      setTimeout(function () {
+        if (!saActive) return;
+        try {
+          var u = new SpeechSynthesisUtterance('PARC Exam Session starting soon');
+          u.rate = 0.95; u.volume = saActive.low ? 0.15 : 1; window.speechSynthesis.speak(u);
+        } catch (e) {}
+      }, 3200);
+    } else {
+      (kind === 'test' ? [0] : [0, 1.4, 2.8]).forEach(function (d) {
+        [880, 1760, 2640].forEach(function (f, k) {
+          var g = a.createGain(), o = a.createOscillator(), lv = low ? SA_LOW : 0.5;
+          o.type = 'sine'; o.frequency.value = f; o.connect(g); g.connect(a.destination);
+          g.gain.setValueAtTime(k ? lv * 0.3 / k : lv, t0 + d); g.gain.exponentialRampToValueAtTime(0.0001, t0 + d + (kind === 'test' ? 0.9 : 1.3));
+          o.start(t0 + d); o.stop(t0 + d + (kind === 'test' ? 0.95 : 1.35));
+          if (!k) tkPlaying['bell' + d] = o;
+        });
+      });
+    }
+  }
+  if (HAS_SA) $('vp-sa-toggle').addEventListener('click', function () {
+    if (saZoom()) return;
+    settings.saOn = !settings.saOn; store.set(LS, 'vp-settings', settings);
+    if (settings.saOn) { tkUnlock(); saPlay('test'); loadSchedule(); }   // one bell strike, so they know it works
+    else saStop();
+    logEvent('alarm', settings.saOn ? 'Session Alarm on' : 'Session Alarm off', '');
+    saRender();
+  });
+  /** Silence stops it; for a ZOOM VE it only turns the same sound down to its lowest level. */
+  function saSilence() {
+    if (!saActive) return;
+    if (saZoom()) {
+      saActive.low = true; tkHush();
+      try { window.speechSynthesis && window.speechSynthesis.cancel(); } catch (e) {}
+      logEvent('alarm', 'Lowered the Session Alarm (ZOOM)', sessionLabel(saActive.slot));
+      saRender(); return;
+    }
+    logEvent('alarm', 'Silenced the Session Alarm', sessionLabel(saActive.slot));
+    saStop();
+  }
+  if ($('vp-sa-silence')) $('vp-sa-silence').addEventListener('click', saSilence);
+  document.addEventListener('click', function (e) { if (e.target.closest('[data-sa-silence]')) saSilence(); });
+
   /** Under Save + Copy: which Telegram circle the result goes to. */
   function renderPostTo() {
     var n = $('vp-postto'); if (!n) return;
@@ -2664,6 +2847,15 @@
 
   if (HAS_SETUP) {
   $('vp-su-clear').addEventListener('click', suClose);
+  // Copy a Zoom label.
+  $('vp-su-form').addEventListener('click', function (e) {
+    var c = e.target.closest('[data-zl-copy]'); if (!c) return;
+    var box = $(c.getAttribute('data-zl-copy')), txt = box.value;
+    var ok = function () { c.textContent = 'Copied'; setTimeout(function () { c.textContent = 'Copy'; }, 1500); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(ok, fallback); else fallback();
+    function fallback() { box.select(); try { document.execCommand('copy'); ok(); } catch (err) {} }
+  });
+  if ($('vp-zl-1')) $('vp-su-form').addEventListener('change', zoomLabels);
   // The full name, ready to paste into ExamTools or a message.
   if ($('vp-su-copy')) $('vp-su-copy').addEventListener('click', function () {
     var name = $('vp-su-name').textContent.trim(), btn = $('vp-su-copy');
@@ -2733,7 +2925,8 @@
   // Every 15 seconds, so a stopwatch another VE starts or pauses shows up quickly.
   // In the Main Room layout the list stays fresh on every tab, so the tracker's alarms reach them anywhere.
   setInterval(function () {
-    if (me && ((!$('panel-session').hidden && document.visibilityState !== 'hidden') || tkMain())) loadSchedule();
+    // On the Session tab, or anywhere in the Main Room layout, where the tracker's alarms live.
+    if (me && ((!$('panel-session').hidden && document.visibilityState !== 'hidden') || tkMain() || saOn())) loadSchedule();
   }, 15000);
   document.addEventListener('visibilitychange', function () { if (me && document.visibilityState === 'visible' && !$('panel-session').hidden) loadSchedule(); });
   // Time colours move on their own between refreshes.
