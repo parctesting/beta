@@ -3101,6 +3101,7 @@
     if (!weekOpen && asetOn()) range = [el.date.value, addDays(el.date.value, 1)];
     $('vp-sched-range').textContent = weekOpen
       ? 'Week of ' + dayLabel(range[0]) + ' – ' + dayLabel(range[1]) + '. Scroll through every session.'
+      : range[1] !== range[0] ? dayLabel(range[0], true) + ' and ' + dayLabel(range[1], true) + '. Scroll through both days.'
       : dayLabel(el.date.value, true) + '. Scroll through every session today.';
     var asked = Date.now();
     return scheduleCall({ from: range[0], to: range[1], slot: el.slot.value, roomsDate: el.date.value, canWait: 1, tries: tries }).then(function (res) {
@@ -3194,11 +3195,14 @@
     var counts = {};
     rows.forEach(function (b) { var k = b.date + '|' + b.session; if (b.status !== 'Rescheduled') counts[k] = (counts[k] || 0) + 1; });
     var html = '', group = null, day = null, hasCur = false;
+    // A date heading wherever the date changes (owner, 2026-12-23): always in Week View, and in Day View when
+    // the list holds another day. With ASET on it runs into tomorrow, and tomorrow's GM read as today's.
+    var showDays = weekOpen || rows.some(function (b) { return b.date !== el.date.value; }), tmrw = addDays(centralDate(), 1);
     rows.forEach(function (b) {
       var k = b.date + '|' + b.session;
-      if (weekOpen && b.date !== day) {
+      if (showDays && b.date !== day) {
         day = b.date;
-        html += '<tr class="vp-day"><th colspan="7" scope="rowgroup">' + esc(dayLabel(b.date, true)) + (b.date === centralDate() ? ' · Today' : '') + '</th></tr>';
+        html += '<tr class="vp-day"><th colspan="7" scope="rowgroup">' + esc(dayLabel(b.date, true)) + (b.date === centralDate() ? ' · Today' : b.date === tmrw ? ' · Tomorrow' : '') + '</th></tr>';
       }
       if (k !== group) {
         group = k;
@@ -3306,6 +3310,10 @@
     var h = schedWrap.querySelector('.is-current-session');
     var head = schedWrap.querySelector('thead'), hh = head ? head.offsetHeight : 0;
     if (!h) { schedWrap.scrollTop = 0; return; }
+    // The date heading stays pinned under the column names, so the session heading goes just below it.
+    // On a phone the rows are stacked and the date heading scrolls with them.
+    var dayRow = schedWrap.querySelector('.vp-day');
+    if (dayRow && getComputedStyle(dayRow).display === 'table-row') hh += dayRow.offsetHeight;
     // Late in the day there may not be enough rows below to bring the heading
     // to the top, so pad the end of the list just enough.
     var end = $('vp-sched-end');
